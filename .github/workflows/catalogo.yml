@@ -33,7 +33,7 @@ jobs:
           PLANILLA_URL: ${{ secrets.PLANILLA_URL }}
           PLANILLA_TOKEN: ${{ secrets.PLANILLA_TOKEN }}
           NOMBRE: ${{ vars.NOMBRE || 'Catálogo' }}
-          SITIO: ${{ vars.SITIO || 'https://compralo.pages.dev/' }}   # pasa a https://compralo.ar/ cuando el dominio este activo
+          SITIO: ${{ vars.SITIO || 'https://compralo.ar/' }}
         run: |
           test -n "$MARGEN" || { echo "Falta el secreto MARGEN"; exit 1; }
           test -n "$FUENTE" || { echo "Falta el secreto FUENTE"; exit 1; }
@@ -48,10 +48,19 @@ jobs:
             && echo "proyecto creado" || echo "el proyecto ya existia"
           npx --yes wrangler@4 pages deploy site --project-name compralo --branch main --commit-dirty=true
 
-      # Publicacion anterior en GitHub Pages: queda mientras dura la migracion
+      # GitHub Pages ya no aloja el catalogo: solo redirige la direccion vieja a compralo.ar
+      # (si faltaran las claves de Cloudflare, vuelve a publicar ahi el catalogo completo)
+      - name: Elegir que publicar en GitHub Pages
+        id: gh
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "carpeta=redireccion" >> "$GITHUB_OUTPUT"
+          else
+            echo "carpeta=site" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: ${{ steps.gh.outputs.carpeta }}
       - id: deploy
         uses: actions/deploy-pages@v4
 
