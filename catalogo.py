@@ -131,14 +131,26 @@ def _es_codigo(token):
     # "FT041/FT066" o "S-2191-01/02/03"
     return es(primera) and all(es(p) or re.fullmatch(r"\d{1,4}", p) for p in resto)
 
-def limpiar_nombre(nombre):
-    tokens = [t for t in _PREFIJO.sub(" ", nombre).split() if not _es_codigo(t)]
+def separar_nombre(nombre):
+    """("Canilla monocomando Oryx KM-264A") -> ("Canilla monocomando Oryx", "KM-264A")."""
+    quitado = [m.group(0).strip() for m in _PREFIJO.finditer(nombre)]
+    tokens = []
+    for t in _PREFIJO.sub(" ", nombre).split():
+        (quitado if _es_codigo(t) else tokens).append(t)
     # numeros de 3-4 cifras sueltos al final suelen ser codigos ("Kit de Brochas 1018")
+    final = []
     while len(tokens) > 1 and (_SEPARADOR.match(tokens[-1]) or re.fullmatch(r"\d{3,4}", _base(tokens[-1]))):
-        tokens.pop()
+        t = tokens.pop()
+        if not _SEPARADOR.match(t):
+            final.insert(0, t)
     limpio = re.sub(r"\(\s*\)", "", " ".join(tokens))
     limpio = re.sub(r"\s+([,)])", r"\1", re.sub(r"\s+", " ", limpio)).strip()
-    return limpio or nombre
+    if not limpio:
+        return nombre, ""
+    return limpio, " ".join(_base(x) for x in quitado + final)
+
+def limpiar_nombre(nombre):
+    return separar_nombre(nombre)[0]
 
 def nombre_categoria(nombre):
     n = html.unescape(nombre).strip()
@@ -240,17 +252,18 @@ def preparar(productos, tramos, redondeo, excluir=()):
         cats = [nombre_categoria(c["name"]) for c in p.get("categories", [])]
         salida.append({
             "id": p.get("id") or nombre,
-            "n": limpiar_nombre(nombre),
+            "n": separar_nombre(nombre)[0],
+            "m": separar_nombre(nombre)[1],
             "p": int(venta),
             "v": bool(p.get("has_options")),
             "i": (imgs[0].get("thumbnail") or imgs[0].get("src")) if imgs else "",
             "c": [c for c in cats if not c.lower().startswith("importaci")],
             "_costo": costo,  # interno: render() nunca lo publica
         })
-    # mismo nombre despues de limpiar: se numeran para que el cliente y vos sepan cual es
+    # mismo nombre y mismo modelo: se numeran para que el cliente y vos sepan cual es
     grupos = {}
     for p in salida:
-        grupos.setdefault(p["n"].lower(), []).append(p)
+        grupos.setdefault((p["n"].lower(), p["m"].lower()), []).append(p)
     for grupo in grupos.values():
         if len(grupo) > 1:
             for k, p in enumerate(sorted(grupo, key=lambda x: (x["_costo"], str(x["id"]))), 1):
@@ -293,6 +306,7 @@ article{background:#fff;border-radius:18px;padding:8px;display:flex;flex-directi
 .precio{align-self:flex-start;position:relative;margin:-14px 0 0 -2px;background:var(--sol);padding:4px 12px 4px 22px;font-weight:800;font-size:1.2rem;border-radius:4px 10px 10px 4px;transform:rotate(-2deg)}
 .precio::before{content:"";position:absolute;left:8px;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:#fff}
 .precio small{font:600 .7rem Figtree,sans-serif;margin-right:4px}
+.mod{margin:-6px 4px 10px;font-size:.78rem;color:#5a6680}
 .gana{margin:8px 4px 0;font-size:.82rem;font-weight:700;color:var(--verde)}
 h2{font-size:.95rem;font-weight:700;margin:8px 4px 10px;flex:1;line-height:1.25;overflow-wrap:anywhere}
 .sumar{width:100%;padding:11px;border-radius:12px;background:var(--azul);color:#fff;font-weight:700}
@@ -327,6 +341,7 @@ footer{padding:28px 14px;font-size:.85rem;color:#4a5875;text-align:center}
 const D=__DATOS__, WA="__WA__", CAT=__CAT__, REG=__REG__, INTRO=__INTRO__, CLAVE="pedido-"+CAT;
 const $=id=>document.getElementById(id);
 const el=(t,cl,x)=>{const e=document.createElement(t);if(cl)e.className=cl;if(x!==undefined)e.textContent=x;return e};
+const completo=p=>p.n+(p.m?" "+p.m:"");
 const plata=n=>"$"+n.toLocaleString("es-AR");
 const norm=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 const porId=new Map(D.map(p=>[String(p.id),p]));
@@ -353,14 +368,15 @@ function pintar(caja,p){
 }
 function ver(){
   const palabras=norm($("q").value).split(/\s+/).filter(Boolean),orden=+$("o").value;
-  const f=D.filter(p=>(!cat||p.c.includes(cat))&&palabras.every(w=>norm(p.n).includes(w)))
+  const f=D.filter(p=>(!cat||p.c.includes(cat))&&palabras.every(w=>norm(p.n+" "+(p.m||"")).includes(w)))
     .sort((a,b)=>orden?(a.p-b.p)*orden:peso(a)-peso(b)||a.n.localeCompare(b.n,"es"));
   $("m").replaceChildren(...f.slice(0,tope).map(p=>{
     const a=el("article"),foto=el("div","foto"),pr=el("div","precio");
     if(p.i){const img=el("img");img.src=p.i;img.alt="";img.loading="lazy";img.onerror=()=>img.remove();foto.append(img)}
     if(p.v)pr.append(el("small","","desde"));pr.append(plata(p.p));
     a.append(foto,pr);if(p.pv)a.append(el("div","gana","Público "+plata(p.pv)+" · ganás "+plata(p.pv-p.p)));
-    a.append(el("h2","",p.n),control(p));return a;
+    a.append(el("h2","",p.n));if(p.m)a.append(el("div","mod","Mod. "+p.m));
+    a.append(control(p));return a;
   }));
   $("vacio").hidden=f.length>0;$("mas").hidden=f.length<=tope;
 }
@@ -371,7 +387,7 @@ function resumen(){
   $("barraPedido").replaceChildren(el("span","","Ver pedido ("+unidades+")"),el("span","",plata(total)));
   $("total").textContent=plata(total);
   if(unidades&&!numero)numero=nuevoNumero();
-  const texto=[INTRO+" (N° "+numero+"):",...items.map(([p,n])=>n+" x "+p.n+" (ref. "+p.id+") - "+plata(p.p*n)+(p.v?" (consultar opciones)":"")),"Total: "+plata(total)].join("\n");
+  const texto=[INTRO+" (N° "+numero+"):",...items.map(([p,n])=>n+" x "+completo(p)+" (ref. "+p.id+") - "+plata(p.p*n)+(p.v?" (consultar opciones)":"")),"Total: "+plata(total)].join("\n");
   $("enviar").href="https://wa.me/"+WA+"?text="+encodeURIComponent(texto);
   $("enviar").hidden=!unidades;
 }
@@ -379,7 +395,7 @@ $("barraPedido").onclick=()=>{$("lista").replaceChildren(...Object.keys(pedido).
 $("cerrar").onclick=()=>$("d").close();
 $("enviar").addEventListener("click",()=>{
   if(!REG||!numero)return;
-  const items=Object.entries(pedido).map(([id,q])=>{const p=porId.get(id);return{id:p.id,n:p.n,q,p:p.p}});
+  const items=Object.entries(pedido).map(([id,q])=>{const p=porId.get(id);return{id:p.id,n:completo(p),q,p:p.p}});
   const cuerpo=JSON.stringify({catalogo:CAT,pedido:numero,items});
   try{if(!navigator.sendBeacon(REG,new Blob([cuerpo],{type:"text/plain"})))throw 0}
   catch(e){fetch(REG,{method:"POST",mode:"no-cors",keepalive:true,body:cuerpo}).catch(()=>{})}
@@ -390,12 +406,12 @@ resumen();ver();
 </script></body></html>
 """
 
-PUBLICOS = ("id", "n", "p", "v", "i", "c", "pv")
+PUBLICOS = ("id", "n", "m", "p", "v", "i", "c", "pv")
 BAJADA = "Elegí lo que te gusta, sumalo al pedido y mandanos la lista por WhatsApp."
 INTRO = "Hola! Quiero hacer este pedido"
 
 def render(datos, nombre, wa, catalogo="propio", registro="", bajada=BAJADA, intro=INTRO, indexar=True):
-    publicos = [{k: p[k] for k in PUBLICOS if k in p} for p in datos]
+    publicos = [{k: p[k] for k in PUBLICOS if p.get(k) not in (None, "")} for p in datos]
     js = json.dumps(publicos, ensure_ascii=False).replace("<", "\\u003c")
     wa = "".join(x for x in wa if x.isdigit())
     if registro and not registro.startswith("https://script.google.com/"):
