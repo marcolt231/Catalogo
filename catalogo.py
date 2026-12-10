@@ -89,10 +89,14 @@ def bajar_fotos(datos, carpeta, descargar_url=None):
         if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
             ext = ".jpg"
         nombre = hashlib.sha1(url.encode()).hexdigest()[:16] + ext
+        ruta = os.path.join(destino, nombre)
+        if os.path.exists(ruta) and os.path.getsize(ruta) > 0:
+            p["i"] = "img/" + nombre  # ya estaba de una corrida anterior
+            return
         p["i"] = ""
         try:
             contenido = descargar_url(urllib.parse.quote(url, safe=":/?&=%"))
-            with open(os.path.join(destino, nombre), "wb") as f:
+            with open(ruta, "wb") as f:
                 f.write(contenido)
             p["i"] = "img/" + nombre
         except Exception as e:
@@ -100,6 +104,10 @@ def bajar_fotos(datos, carpeta, descargar_url=None):
 
     with concurrent.futures.ThreadPoolExecutor(4) as grupo:
         list(grupo.map(una, datos))
+    usadas = {os.path.basename(p["i"]) for p in datos if p["i"]}
+    for viejo in os.listdir(destino):
+        if viejo not in usadas:
+            os.remove(os.path.join(destino, viejo))  # foto de un producto que ya no esta
     con = sum(1 for p in datos if p["i"])
     print(f"fotos: {con}/{len(datos)}", file=sys.stderr)
     return con

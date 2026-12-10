@@ -1,7 +1,7 @@
 name: Actualizar catalogo
 on:
   schedule:
-    - cron: "17 10 * * *"   # 07:17 hora Argentina
+    - cron: "17 10,16,22 * * *"   # 07:17, 13:17 y 19:17 hora Argentina
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,12 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Recuperar fotos ya bajadas
+        uses: actions/cache@v4
+        with:
+          path: site/img
+          key: fotos-${{ github.run_id }}
+          restore-keys: fotos-
       - name: Generar
         env:
           MARGEN: ${{ secrets.MARGEN }}
