@@ -449,7 +449,6 @@ if __name__ == "__main__":
     revendedores = []
     if planilla_url:  # se lee antes de bajar nada: si esta mal, frena sin tocar la web
         revendedores = revendedores_validos(leer_planilla(planilla_url, planilla_token, sitio))
-        print(f"revendedores activos: {len(revendedores)}", file=sys.stderr)
     datos = preparar(descargar(o.fuente), leer_margen(o.margen), o.redondeo, o.excluir.split(","))
     if not datos:
         sys.exit("No se obtuvo ningun producto; no se pisa el catalogo anterior.")
@@ -469,4 +468,5 @@ if __name__ == "__main__":
                  render(privada, f"Lista de {nombre}", o.whatsapp, r["codigo"] + "/compra", planilla_url,
                         bajada="Lo que pagás vos y lo que ganás en cada producto. Armá tu pedido y me llega por WhatsApp.",
                         intro=f"Hola! Soy {nombre}, quiero hacer este pedido de revendedor", indexar=False))
-        print(f"catalogo y lista de {r['codigo']} ({r['parte']:g}% para vos)")
+    if revendedores:  # el log de un repositorio publico lo puede leer cualquiera: solo la cantidad
+        print(f"catalogos de revendedores: {len(revendedores)}")
