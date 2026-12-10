@@ -33,7 +33,7 @@ jobs:
           PLANILLA_URL: ${{ secrets.PLANILLA_URL }}
           PLANILLA_TOKEN: ${{ secrets.PLANILLA_TOKEN }}
           NOMBRE: ${{ vars.NOMBRE || 'Catálogo' }}
-          SITIO: ${{ vars.SITIO }}
+          SITIO: ${{ vars.SITIO || 'https://compralo.pages.dev/' }}   # pasa a https://compralo.ar/ cuando el dominio este activo
         run: |
           test -n "$MARGEN" || { echo "Falta el secreto MARGEN"; exit 1; }
           test -n "$FUENTE" || { echo "Falta el secreto FUENTE"; exit 1; }
