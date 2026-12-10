@@ -9,7 +9,7 @@ La tienda de origen se toma de la variable de entorno FUENTE (o --fuente).
 
 Uso:  python catalogo.py --margen 100 --whatsapp 549351XXXXXXX --nombre "Mi Tienda"
 """
-import argparse, concurrent.futures, datetime, hashlib, html, json, math, os, re, sys, time
+import argparse, concurrent.futures, datetime, hashlib, hmac, html, json, math, os, re, sys, time
 import urllib.parse, urllib.request
 
 RUTA = "/wp-json/wc/store/v1/products?per_page=100&page={}"
@@ -160,20 +160,33 @@ def pedir_json(url, intentos=3):
             print(f"reintento ({e})", file=sys.stderr)
             time.sleep(10 * (intento + 1))
 
-def leer_planilla(url, token):
-    """Pide a la planilla la configuracion de revendedores (protegida con token)."""
+def leer_planilla(url, token, sitio=""):
+    """Pide a la planilla la configuracion de revendedores (protegida con token).
+    Con el sitio, la planilla completa los links de cada revendedor."""
     sep = "&" if "?" in url else "?"
-    conf = pedir_json(url + sep + urllib.parse.urlencode({"token": token}))
+    conf = pedir_json(url + sep + urllib.parse.urlencode({"token": token, "sitio": sitio}))
     if "error" in conf:
         raise ValueError(f"la planilla respondio: {conf['error']} (revisa PLANILLA_TOKEN)")
     return conf
 
 ACTIVO = {"si", "sí", "s", "x", "true", "verdadero", "1"}
 
+def leer_parte(valor, por_defecto=None):
+    """Tu parte del margen, en % (0 a 100). Vacio = la de por defecto."""
+    texto = str(valor if valor is not None else "").replace("%", "").replace(",", ".").strip()
+    if not texto:
+        if por_defecto is None:
+            raise ValueError("falta tu parte del margen")
+        return por_defecto
+    v = float(texto)
+    if not 0 <= v <= 100:
+        raise ValueError(f"tu parte del margen tiene que estar entre 0 y 100 (dice {texto})")
+    return v
+
 def revendedores_validos(conf):
     """Valida la pestaña Revendedores. Ante un error frena todo: asi no se publica
     un catalogo con un telefono o un margen mal cargado."""
-    margen_marco = leer_margen(str(conf.get("margen_revendedores") or ""))
+    parte_def = leer_parte(conf.get("parte_por_defecto"))
     vistos, salida = set(), []
     for fila, r in enumerate(conf.get("revendedores") or [], start=2):
         if str(r.get("activo", "")).strip().lower() not in ACTIVO:
@@ -189,21 +202,28 @@ def revendedores_validos(conf):
         if not 10 <= len(wa) <= 15:
             raise ValueError(f"{donde}: WhatsApp invalido, va con codigo de pais (ej. 5493511234567)")
         try:
-            margen = leer_margen(str(r.get("margen", "")))
+            parte = leer_parte(r.get("parte"), parte_def)
         except ValueError as e:
-            raise ValueError(f"{donde}: margen invalido ({e})")
+            raise ValueError(f"{donde}: {e}")
         salida.append({"codigo": codigo, "nombre": str(r.get("nombre", "")).strip(),
-                       "wa": wa, "margen": margen})
-    return margen_marco, salida
-
-def para_revendedor(datos, margen_marco, margen_rev, redondeo=100):
-    """Precio especial tuyo sobre el costo, y encima el margen del revendedor."""
-    salida = []
-    for p in datos:
-        especial = precio(p["_costo"], margen_marco, redondeo)
-        salida.append(dict(p, p=precio(especial, margen_rev, redondeo),
-                           i=("../../" + p["i"]) if p["i"] else ""))
+                       "wa": wa, "parte": parte})
     return salida
+
+def precio_revendedor(costo, publico, parte, redondeo=100):
+    """Lo que te paga el revendedor: el costo mas tu parte de la ganancia."""
+    especial = costo + (publico - costo) * parte / 100
+    return min(publico, int(math.ceil(round(especial, 4) / redondeo) * redondeo))
+
+def clave_lista(token, codigo):
+    """Parte secreta del link de la lista de cada revendedor (la planilla calcula la misma)."""
+    return hmac.new(token.encode(), codigo.encode(), hashlib.sha256).hexdigest()[:12]
+
+def con_prefijo(datos, prefijo):
+    return [dict(p, i=(prefijo + p["i"]) if p["i"] else "") for p in datos]
+
+def lista_revendedor(datos, parte, redondeo=100):
+    """Lista privada: p = lo que paga el revendedor, pv = precio al publico."""
+    return [dict(p, p=precio_revendedor(p["_costo"], p["p"], parte, redondeo), pv=p["p"]) for p in datos]
 
 def preparar(productos, tramos, redondeo, excluir=()):
     """Devuelve SOLO datos publicables: el costo nunca llega al HTML."""
@@ -241,7 +261,7 @@ PLANTILLA = r"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__NOMBRE__</title>
-<meta name="theme-color" content="#1746a2">
+<meta name="theme-color" content="#1746a2">__ROBOTS__
 <meta name="description" content="Juguetes, verano, hogar y más. Armá tu pedido y mandalo por WhatsApp.">
 <meta property="og:title" content="__NOMBRE__">
 <meta property="og:description" content="Juguetes, verano, hogar y más. Armá tu pedido y mandalo por WhatsApp.">
@@ -273,6 +293,7 @@ article{background:#fff;border-radius:18px;padding:8px;display:flex;flex-directi
 .precio{align-self:flex-start;position:relative;margin:-14px 0 0 -2px;background:var(--sol);padding:4px 12px 4px 22px;font-weight:800;font-size:1.2rem;border-radius:4px 10px 10px 4px;transform:rotate(-2deg)}
 .precio::before{content:"";position:absolute;left:8px;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:#fff}
 .precio small{font:600 .7rem Figtree,sans-serif;margin-right:4px}
+.gana{margin:8px 4px 0;font-size:.82rem;font-weight:700;color:var(--verde)}
 h2{font-size:.95rem;font-weight:700;margin:8px 4px 10px;flex:1;line-height:1.25;overflow-wrap:anywhere}
 .sumar{width:100%;padding:11px;border-radius:12px;background:var(--azul);color:#fff;font-weight:700}
 .cant{display:flex;align-items:center;justify-content:space-between;background:var(--fondo);border-radius:12px;font-weight:700}
@@ -290,7 +311,7 @@ dialog h3{margin:0 0 6px;font-size:1.4rem;font-family:"Bricolage Grotesque",sans
 #cerrar{width:100%;padding:12px;margin-top:8px;background:none;font-weight:600}
 footer{padding:28px 14px;font-size:.85rem;color:#4a5875;text-align:center}
 </style></head><body>
-<header><div class="ancho"><h1>__NOMBRE__</h1><p>Elegí lo que te gusta, sumalo al pedido y mandanos la lista por WhatsApp.</p></div></header>
+<header><div class="ancho"><h1>__NOMBRE__</h1><p>__BAJADA__</p></div></header>
 <div class="barra ancho">
   <div class="fila">
     <input id="q" type="search" placeholder="Buscar producto" aria-label="Buscar producto">
@@ -303,7 +324,7 @@ footer{padding:28px 14px;font-size:.85rem;color:#4a5875;text-align:center}
 <button id="barraPedido" hidden></button>
 <dialog id="d" aria-label="Tu pedido"><h3>Tu pedido</h3><div id="lista"></div><div class="total"><span>Total</span><span id="total"></span></div><a id="enviar" target="_blank" rel="noopener">Enviar pedido por WhatsApp</a><button id="cerrar">Seguir mirando</button></dialog>
 <script>
-const D=__DATOS__, WA="__WA__", CAT=__CAT__, REG=__REG__, CLAVE="pedido-"+CAT;
+const D=__DATOS__, WA="__WA__", CAT=__CAT__, REG=__REG__, INTRO=__INTRO__, CLAVE="pedido-"+CAT;
 const $=id=>document.getElementById(id);
 const el=(t,cl,x)=>{const e=document.createElement(t);if(cl)e.className=cl;if(x!==undefined)e.textContent=x;return e};
 const plata=n=>"$"+n.toLocaleString("es-AR");
@@ -338,7 +359,8 @@ function ver(){
     const a=el("article"),foto=el("div","foto"),pr=el("div","precio");
     if(p.i){const img=el("img");img.src=p.i;img.alt="";img.loading="lazy";img.onerror=()=>img.remove();foto.append(img)}
     if(p.v)pr.append(el("small","","desde"));pr.append(plata(p.p));
-    a.append(foto,pr,el("h2","",p.n),control(p));return a;
+    a.append(foto,pr);if(p.pv)a.append(el("div","gana","Público "+plata(p.pv)+" · ganás "+plata(p.pv-p.p)));
+    a.append(el("h2","",p.n),control(p));return a;
   }));
   $("vacio").hidden=f.length>0;$("mas").hidden=f.length<=tope;
 }
@@ -349,7 +371,7 @@ function resumen(){
   $("barraPedido").replaceChildren(el("span","","Ver pedido ("+unidades+")"),el("span","",plata(total)));
   $("total").textContent=plata(total);
   if(unidades&&!numero)numero=nuevoNumero();
-  const texto=["Hola! Quiero hacer este pedido (N° "+numero+"):",...items.map(([p,n])=>n+" x "+p.n+" (ref. "+p.id+") - "+plata(p.p*n)+(p.v?" (consultar opciones)":"")),"Total: "+plata(total)].join("\n");
+  const texto=[INTRO+" (N° "+numero+"):",...items.map(([p,n])=>n+" x "+p.n+" (ref. "+p.id+") - "+plata(p.p*n)+(p.v?" (consultar opciones)":"")),"Total: "+plata(total)].join("\n");
   $("enviar").href="https://wa.me/"+WA+"?text="+encodeURIComponent(texto);
   $("enviar").hidden=!unidades;
 }
@@ -368,18 +390,22 @@ resumen();ver();
 </script></body></html>
 """
 
-PUBLICOS = ("id", "n", "p", "v", "i", "c")
+PUBLICOS = ("id", "n", "p", "v", "i", "c", "pv")
+BAJADA = "Elegí lo que te gusta, sumalo al pedido y mandanos la lista por WhatsApp."
+INTRO = "Hola! Quiero hacer este pedido"
 
-def render(datos, nombre, wa, catalogo="propio", registro=""):
-    publicos = [{k: p[k] for k in PUBLICOS} for p in datos]
+def render(datos, nombre, wa, catalogo="propio", registro="", bajada=BAJADA, intro=INTRO, indexar=True):
+    publicos = [{k: p[k] for k in PUBLICOS if k in p} for p in datos]
     js = json.dumps(publicos, ensure_ascii=False).replace("<", "\\u003c")
     wa = "".join(x for x in wa if x.isdigit())
     if registro and not registro.startswith("https://script.google.com/"):
         raise ValueError("PLANILLA_URL tiene que ser la URL de la app web de Apps Script")
-    texto = lambda v: json.dumps(v).replace("<", "\\u003c")
+    texto = lambda v: json.dumps(v, ensure_ascii=False).replace("<", "\\u003c")
+    robots = "" if indexar else '\n<meta name="robots" content="noindex">'
     return (PLANTILLA.replace("__NOMBRE__", html.escape(nombre))
+            .replace("__BAJADA__", html.escape(bajada)).replace("__ROBOTS__", robots)
             .replace("__FECHA__", datetime.date.today().strftime("%d/%m/%Y"))
-            .replace("__WA__", wa).replace("__CAT__", texto(catalogo))
+            .replace("__WA__", wa).replace("__CAT__", texto(catalogo)).replace("__INTRO__", texto(intro))
             .replace("__REG__", texto(registro)).replace("__DATOS__", js))
 
 def escribir(ruta, contenido):
@@ -402,9 +428,11 @@ if __name__ == "__main__":
         sys.exit("Falta la tienda de origen (secreto FUENTE).")
     planilla_url = os.environ.get("PLANILLA_URL", "").strip()
     planilla_token = os.environ.get("PLANILLA_TOKEN", "").strip()
-    revendedores, margen_marco = [], None
+    repo = os.environ.get("GITHUB_REPOSITORY", "/")
+    sitio = os.environ.get("SITIO") or "https://{}.github.io/{}/".format(repo.split("/")[0].lower(), repo.split("/")[1])
+    revendedores = []
     if planilla_url:  # se lee antes de bajar nada: si esta mal, frena sin tocar la web
-        margen_marco, revendedores = revendedores_validos(leer_planilla(planilla_url, planilla_token))
+        revendedores = revendedores_validos(leer_planilla(planilla_url, planilla_token, sitio))
         print(f"revendedores activos: {len(revendedores)}", file=sys.stderr)
     datos = preparar(descargar(o.fuente), leer_margen(o.margen), o.redondeo, o.excluir.split(","))
     if not datos:
@@ -414,7 +442,15 @@ if __name__ == "__main__":
     escribir(o.salida, render(datos, o.nombre, o.whatsapp, "propio", planilla_url))
     print(f"{o.salida}: {len(datos)} productos")
     for r in revendedores:
-        ruta = os.path.join(carpeta, "r", r["codigo"], "index.html")
-        lista = para_revendedor(datos, margen_marco, r["margen"], o.redondeo)
-        escribir(ruta, render(lista, r["nombre"] or o.nombre, r["wa"], r["codigo"], planilla_url))
-        print(f"{ruta}: catalogo de {r['codigo']}")
+        nombre = r["nombre"] or o.nombre
+        # catalogo para sus clientes: mismos precios que el tuyo, pedidos a su WhatsApp
+        base = os.path.join(carpeta, "r", r["codigo"])
+        escribir(os.path.join(base, "index.html"),
+                 render(con_prefijo(datos, "../../"), nombre, r["wa"], r["codigo"], planilla_url, indexar=False))
+        # lista privada: lo que te paga y lo que gana; sus pedidos te llegan a vos
+        privada = con_prefijo(lista_revendedor(datos, r["parte"], o.redondeo), "../../../")
+        escribir(os.path.join(base, "lista-" + clave_lista(planilla_token, r["codigo"]), "index.html"),
+                 render(privada, f"Lista de {nombre}", o.whatsapp, r["codigo"] + "/compra", planilla_url,
+                        bajada="Lo que pagás vos y lo que ganás en cada producto. Armá tu pedido y me llega por WhatsApp.",
+                        intro=f"Hola! Soy {nombre}, quiero hacer este pedido de revendedor", indexar=False))
+        print(f"catalogo y lista de {r['codigo']} ({r['parte']:g}% para vos)")
