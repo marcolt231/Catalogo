@@ -204,9 +204,10 @@ def revendedores_validos(conf):
     for fila, r in enumerate(conf.get("revendedores") or [], start=2):
         if str(r.get("activo", "")).strip().lower() not in ACTIVO:
             continue
-        codigo = str(r.get("codigo", "")).strip().lower()
+        original = str(r.get("codigo", "")).strip()
+        codigo = original.lower()  # identificador interno; el link acepta cualquier mayuscula
         donde = f"Revendedores, fila {fila}"  # sin el codigo: el log es publico
-        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,29}", codigo) or codigo in RESERVADOS:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{1,29}", original) or codigo in RESERVADOS:
             raise ValueError(f"{donde}: el codigo va sin espacios ni acentos (letras, numeros, - o _)")
         if codigo in vistos:
             raise ValueError(f"{donde}: codigo repetido")
@@ -218,7 +219,7 @@ def revendedores_validos(conf):
             parte = leer_parte(r.get("parte"), parte_def)
         except ValueError as e:
             raise ValueError(f"{donde}: {e}")
-        salida.append({"codigo": codigo, "nombre": str(r.get("nombre", "")).strip(),
+        salida.append({"codigo": codigo, "original": original, "nombre": str(r.get("nombre", "")).strip(),
                        "persona": str(r.get("persona", "")).strip(), "wa": wa, "parte": parte})
     return salida
 
@@ -407,6 +408,14 @@ resumen();ver();
 </script></body></html>
 """
 
+NO_ENCONTRADA = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Tienda no encontrada</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:#eef3fb;color:#13213c;text-align:center;padding:24px}
+h1{font-size:1.6rem;margin:0 0 8px}p{margin:0 0 4px}</style></head>
+<body><main><h1>No encontramos esta tienda</h1><p>Revisá que el link esté bien escrito,</p><p>o pedile el link de nuevo a quien te lo pasó.</p></main></body></html>
+"""
+
 PUBLICOS = ("id", "n", "m", "p", "v", "i", "c", "pv")
 BAJADA = "Elegí lo que te gusta, sumalo al pedido y mandanos la lista por WhatsApp."
 INTRO = "Hola! Quiero hacer este pedido"
@@ -456,20 +465,23 @@ if __name__ == "__main__":
     carpeta = os.path.dirname(o.salida) or "."
     bajar_fotos(datos, carpeta)
     escribir(o.salida, render(datos, o.nombre, o.whatsapp, "propio", planilla_url))
+    escribir(os.path.join(carpeta, "404.html"), NO_ENCONTRADA)
     print(f"{o.salida}: {len(datos)} productos")
     for r in revendedores:
         tienda = r["nombre"] or o.nombre
         persona = r["persona"] or tienda
         quien = persona if persona == tienda else f"{persona} ({tienda})"
-        # catalogo para sus clientes (tudominio/codigo): tus precios, pedidos a su WhatsApp
-        base = os.path.join(carpeta, r["codigo"])
-        escribir(os.path.join(base, "index.html"),
-                 render(con_prefijo(datos, "../"), tienda, r["wa"], r["codigo"], planilla_url, indexar=False))
-        # lista privada: lo que te paga y lo que gana; sus pedidos te llegan a vos
+        catalogo_html = render(con_prefijo(datos, "../"), tienda, r["wa"], r["codigo"], planilla_url, indexar=False)
         privada = con_prefijo(lista_revendedor(datos, r["parte"], o.redondeo), "../../")
-        escribir(os.path.join(base, "lista-" + clave_lista(planilla_token, r["codigo"]), "index.html"),
-                 render(privada, f"Lista de {persona}", o.whatsapp, r["codigo"] + "/compra", planilla_url,
-                        bajada="Lo que pagás vos y lo que ganás en cada producto. Armá tu pedido y me llega por WhatsApp.",
-                        intro=f"Hola! Soy {quien}, quiero hacer este pedido de revendedor", indexar=False))
+        lista_html = render(privada, f"Lista de {persona}", o.whatsapp, r["codigo"] + "/compra", planilla_url,
+                            bajada="Lo que pagás vos y lo que ganás en cada producto. Armá tu pedido y me llega por WhatsApp.",
+                            intro=f"Hola! Soy {quien}, quiero hacer este pedido de revendedor", indexar=False)
+        clave = "lista-" + clave_lista(planilla_token, r["codigo"])
+        # las direcciones distinguen mayusculas: /Gabi, /gabi y /GABI llevan a la misma tienda
+        for carpeta_rev in {r["original"], r["codigo"], r["codigo"].upper()}:
+            # catalogo para sus clientes: tus precios, pedidos a su WhatsApp
+            escribir(os.path.join(carpeta, carpeta_rev, "index.html"), catalogo_html)
+            # lista privada: lo que te paga y lo que gana; sus pedidos te llegan a vos
+            escribir(os.path.join(carpeta, carpeta_rev, clave, "index.html"), lista_html)
     if revendedores:  # el log de un repositorio publico lo puede leer cualquiera: solo la cantidad
         print(f"catalogos de revendedores: {len(revendedores)}")
