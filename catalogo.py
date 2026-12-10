@@ -9,7 +9,7 @@ La tienda de origen se toma de la variable de entorno FUENTE (o --fuente).
 
 Uso:  python catalogo.py --margen 100 --whatsapp 549351XXXXXXX --nombre "Mi Tienda"
 """
-import argparse, concurrent.futures, datetime, hashlib, html, json, math, os, sys, time
+import argparse, concurrent.futures, datetime, hashlib, html, json, math, os, re, sys, time
 import urllib.parse, urllib.request
 
 RUTA = "/wp-json/wc/store/v1/products?per_page=100&page={}"
@@ -112,9 +112,96 @@ def bajar_fotos(datos, carpeta, descargar_url=None):
     print(f"fotos: {con}/{len(datos)}", file=sys.stderr)
     return con
 
+# Codigos de proveedor en los nombres: se sacan para mostrar y buscar solo el nombre.
+_COD = [
+    re.compile(r"^(?=.*\d)(?:[A-Za-z]{1,6}\d*|\d+[A-Z]+)(?:-[A-Za-z0-9]+)+$"),  # OR-6002, Km-221, 999A-4
+    re.compile(r"^\d{5,}$"),                                               # 48809
+    re.compile(r"^(?!IP\d{2}$)[A-Z]{2,4}\d{2,}[A-Z0-9]*$"),               # TK0024, CNW6353
+    re.compile(r"^[A-Z]\d{4,}$"),                                         # P2961
+]
+_PREFIJO = re.compile(r"\b(?:art|cod|ref)\b\.?\s*[A-Za-z0-9-]*\d[A-Za-z0-9-]*", re.I)
+_SEPARADOR = re.compile(r"^[–—\-/|·,]+$")
+
+def _base(token):
+    return re.sub(r"[)\],.;:]+$", "", re.sub(r"^[(\[]+", "", token))
+
+def _es_codigo(token):
+    partes = _base(token).split("/")
+    return all(p and any(r.match(p) for r in _COD) for p in partes)
+
+def limpiar_nombre(nombre):
+    tokens = [t for t in _PREFIJO.sub(" ", nombre).split() if not _es_codigo(t)]
+    # numeros de 3-4 cifras sueltos al final suelen ser codigos ("Kit de Brochas 1018")
+    while len(tokens) > 1 and (_SEPARADOR.match(tokens[-1]) or re.fullmatch(r"\d{3,4}", _base(tokens[-1]))):
+        tokens.pop()
+    limpio = re.sub(r"\(\s*\)", "", " ".join(tokens))
+    limpio = re.sub(r"\s+([,)])", r"\1", re.sub(r"\s+", " ", limpio)).strip()
+    return limpio or nombre
+
 def nombre_categoria(nombre):
     n = html.unescape(nombre).strip()
     return n.capitalize() if n.isupper() else n
+
+def precio(base, tramos, redondeo=100):
+    pct = porcentaje(base, tramos)
+    return int(math.ceil(round(base * (100 + pct) / 100, 4) / redondeo) * redondeo)
+
+def pedir_json(url, intentos=3):
+    for intento in range(intentos):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except Exception as e:
+            if intento == intentos - 1:
+                raise
+            print(f"reintento ({e})", file=sys.stderr)
+            time.sleep(10 * (intento + 1))
+
+def leer_planilla(url, token):
+    """Pide a la planilla la configuracion de revendedores (protegida con token)."""
+    sep = "&" if "?" in url else "?"
+    conf = pedir_json(url + sep + urllib.parse.urlencode({"token": token}))
+    if "error" in conf:
+        raise ValueError(f"la planilla respondio: {conf['error']} (revisa PLANILLA_TOKEN)")
+    return conf
+
+ACTIVO = {"si", "sí", "s", "x", "true", "verdadero", "1"}
+
+def revendedores_validos(conf):
+    """Valida la pestaña Revendedores. Ante un error frena todo: asi no se publica
+    un catalogo con un telefono o un margen mal cargado."""
+    margen_marco = leer_margen(str(conf.get("margen_revendedores") or ""))
+    vistos, salida = set(), []
+    for fila, r in enumerate(conf.get("revendedores") or [], start=2):
+        if str(r.get("activo", "")).strip().lower() not in ACTIVO:
+            continue
+        codigo = str(r.get("codigo", "")).strip().lower()
+        donde = f"Revendedores, fila {fila} ({codigo or 'sin codigo'})"
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,29}", codigo) or codigo == "propio":
+            raise ValueError(f"{donde}: el codigo va en minusculas, numeros o guiones")
+        if codigo in vistos:
+            raise ValueError(f"{donde}: codigo repetido")
+        vistos.add(codigo)
+        wa = re.sub(r"\D", "", str(r.get("whatsapp", "")))
+        if not 10 <= len(wa) <= 15:
+            raise ValueError(f"{donde}: WhatsApp invalido, va con codigo de pais (ej. 5493511234567)")
+        try:
+            margen = leer_margen(str(r.get("margen", "")))
+        except ValueError as e:
+            raise ValueError(f"{donde}: margen invalido ({e})")
+        salida.append({"codigo": codigo, "nombre": str(r.get("nombre", "")).strip(),
+                       "wa": wa, "margen": margen})
+    return margen_marco, salida
+
+def para_revendedor(datos, margen_marco, margen_rev, redondeo=100):
+    """Precio especial tuyo sobre el costo, y encima el margen del revendedor."""
+    salida = []
+    for p in datos:
+        especial = precio(p["_costo"], margen_marco, redondeo)
+        salida.append(dict(p, p=precio(especial, margen_rev, redondeo),
+                           i=("../../" + p["i"]) if p["i"] else ""))
+    return salida
 
 def preparar(productos, tramos, redondeo, excluir=()):
     """Devuelve SOLO datos publicables: el costo nunca llega al HTML."""
@@ -126,18 +213,26 @@ def preparar(productos, tramos, redondeo, excluir=()):
         nombre = html.unescape(p.get("name", "")).strip()
         if costo <= 0 or not p.get("is_in_stock", True) or not p.get("is_purchasable", True) or nombre.lower() in fuera:
             continue
-        pct = porcentaje(costo, tramos)
-        venta = math.ceil(round(costo * (100 + pct) / 100, 4) / redondeo) * redondeo
+        venta = precio(costo, tramos, redondeo)
         imgs = p.get("images") or []
         cats = [nombre_categoria(c["name"]) for c in p.get("categories", [])]
         salida.append({
             "id": p.get("id") or nombre,
-            "n": nombre,
+            "n": limpiar_nombre(nombre),
             "p": int(venta),
             "v": bool(p.get("has_options")),
             "i": (imgs[0].get("thumbnail") or imgs[0].get("src")) if imgs else "",
             "c": [c for c in cats if not c.lower().startswith("importaci")],
+            "_costo": costo,  # interno: render() nunca lo publica
         })
+    # mismo nombre despues de limpiar: se numeran para que el cliente y vos sepan cual es
+    grupos = {}
+    for p in salida:
+        grupos.setdefault(p["n"].lower(), []).append(p)
+    for grupo in grupos.values():
+        if len(grupo) > 1:
+            for k, p in enumerate(sorted(grupo, key=lambda x: (x["_costo"], str(x["id"]))), 1):
+                p["n"] = f"{p['n']} – modelo {k}"
     return sorted(salida, key=lambda x: x["n"].lower())
 
 PLANTILLA = r"""<!DOCTYPE html>
@@ -206,14 +301,14 @@ footer{padding:28px 14px;font-size:.85rem;color:#4a5875;text-align:center}
 <button id="barraPedido" hidden></button>
 <dialog id="d" aria-label="Tu pedido"><h3>Tu pedido</h3><div id="lista"></div><div class="total"><span>Total</span><span id="total"></span></div><a id="enviar" target="_blank" rel="noopener">Enviar pedido por WhatsApp</a><button id="cerrar">Seguir mirando</button></dialog>
 <script>
-const D=__DATOS__, WA="__WA__";
+const D=__DATOS__, WA="__WA__", CAT=__CAT__, REG=__REG__, CLAVE="pedido-"+CAT;
 const $=id=>document.getElementById(id);
 const el=(t,cl,x)=>{const e=document.createElement(t);if(cl)e.className=cl;if(x!==undefined)e.textContent=x;return e};
 const plata=n=>"$"+n.toLocaleString("es-AR");
 const norm=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 const porId=new Map(D.map(p=>[String(p.id),p]));
 let pedido={};
-try{for(const[k,v]of Object.entries(JSON.parse(localStorage.getItem("pedido-catalogo"))||{}))if(porId.has(k)&&v>0)pedido[k]=v}catch(e){}
+try{for(const[k,v]of Object.entries(JSON.parse(localStorage.getItem(CLAVE))||{}))if(porId.has(k)&&v>0)pedido[k]=v}catch(e){}
 const primero=["Juguetes","Navidad","Verano"];
 const cuenta={};D.forEach(p=>p.c.forEach(c=>cuenta[c]=(cuenta[c]||0)+1));
 const rango=c=>{const i=primero.indexOf(c);return i<0?3:i};
@@ -221,7 +316,9 @@ const categorias=Object.keys(cuenta).sort((a,b)=>rango(a)-rango(b)||cuenta[b]-cu
 const peso=p=>Math.min(3,...p.c.map(rango));
 let cat="",tope=40;
 ["",...categorias].forEach(c=>{const b=el("button","",c||"Todo");b.setAttribute("aria-pressed",c===cat);b.onclick=()=>{cat=c;tope=40;[...$("cats").children].forEach(x=>x.setAttribute("aria-pressed",x===b));ver()};$("cats").append(b)});
-function cambiar(id,d){pedido[id]=(pedido[id]||0)+d;if(pedido[id]<=0)delete pedido[id];try{localStorage.setItem("pedido-catalogo",JSON.stringify(pedido))}catch(e){}resumen()}
+let numero="";
+const nuevoNumero=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b%32]).join("");
+function cambiar(id,d){numero="";pedido[id]=(pedido[id]||0)+d;if(pedido[id]<=0)delete pedido[id];try{localStorage.setItem(CLAVE,JSON.stringify(pedido))}catch(e){}resumen()}
 function control(p){
   const caja=el("div"),id=String(p.id);caja.dataset.id=id;pintar(caja,p);return caja;
 }
@@ -249,24 +346,44 @@ function resumen(){
   $("barraPedido").hidden=!unidades;
   $("barraPedido").replaceChildren(el("span","","Ver pedido ("+unidades+")"),el("span","",plata(total)));
   $("total").textContent=plata(total);
-  const texto=["Hola! Quiero hacer este pedido:",...items.map(([p,n])=>n+" x "+p.n+" - "+plata(p.p*n)+(p.v?" (consultar opciones)":"")),"Total: "+plata(total)].join("\n");
+  if(unidades&&!numero)numero=nuevoNumero();
+  const texto=["Hola! Quiero hacer este pedido (N° "+numero+"):",...items.map(([p,n])=>n+" x "+p.n+" (ref. "+p.id+") - "+plata(p.p*n)+(p.v?" (consultar opciones)":"")),"Total: "+plata(total)].join("\n");
   $("enviar").href="https://wa.me/"+WA+"?text="+encodeURIComponent(texto);
   $("enviar").hidden=!unidades;
 }
 $("barraPedido").onclick=()=>{$("lista").replaceChildren(...Object.keys(pedido).map(id=>{const p=porId.get(id),fila=el("div","item");fila.append(el("span","",p.n+" · "+plata(p.p)),control(p));return fila}));$("d").showModal()};
 $("cerrar").onclick=()=>$("d").close();
+$("enviar").addEventListener("click",()=>{
+  if(!REG||!numero)return;
+  const items=Object.entries(pedido).map(([id,q])=>{const p=porId.get(id);return{id:p.id,n:p.n,q,p:p.p}});
+  const cuerpo=JSON.stringify({catalogo:CAT,pedido:numero,items});
+  try{if(!navigator.sendBeacon(REG,new Blob([cuerpo],{type:"text/plain"})))throw 0}
+  catch(e){fetch(REG,{method:"POST",mode:"no-cors",keepalive:true,body:cuerpo}).catch(()=>{})}
+});
 $("q").oninput=$("o").onchange=()=>{tope=40;ver()};
 $("mas").onclick=()=>{tope+=40;ver()};
 resumen();ver();
 </script></body></html>
 """
 
-def render(datos, nombre, wa):
-    js = json.dumps(datos, ensure_ascii=False).replace("<", "\\u003c")
+PUBLICOS = ("id", "n", "p", "v", "i", "c")
+
+def render(datos, nombre, wa, catalogo="propio", registro=""):
+    publicos = [{k: p[k] for k in PUBLICOS} for p in datos]
+    js = json.dumps(publicos, ensure_ascii=False).replace("<", "\\u003c")
     wa = "".join(x for x in wa if x.isdigit())
+    if registro and not registro.startswith("https://script.google.com/"):
+        raise ValueError("PLANILLA_URL tiene que ser la URL de la app web de Apps Script")
+    texto = lambda v: json.dumps(v).replace("<", "\\u003c")
     return (PLANTILLA.replace("__NOMBRE__", html.escape(nombre))
             .replace("__FECHA__", datetime.date.today().strftime("%d/%m/%Y"))
-            .replace("__WA__", wa).replace("__DATOS__", js))
+            .replace("__WA__", wa).replace("__CAT__", texto(catalogo))
+            .replace("__REG__", texto(registro)).replace("__DATOS__", js))
+
+def escribir(ruta, contenido):
+    os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as f:
+        f.write(contenido)
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
@@ -281,10 +398,21 @@ if __name__ == "__main__":
     o = a.parse_args()
     if not o.fuente.startswith("http"):
         sys.exit("Falta la tienda de origen (secreto FUENTE).")
+    planilla_url = os.environ.get("PLANILLA_URL", "").strip()
+    planilla_token = os.environ.get("PLANILLA_TOKEN", "").strip()
+    revendedores, margen_marco = [], None
+    if planilla_url:  # se lee antes de bajar nada: si esta mal, frena sin tocar la web
+        margen_marco, revendedores = revendedores_validos(leer_planilla(planilla_url, planilla_token))
+        print(f"revendedores activos: {len(revendedores)}", file=sys.stderr)
     datos = preparar(descargar(o.fuente), leer_margen(o.margen), o.redondeo, o.excluir.split(","))
     if not datos:
         sys.exit("No se obtuvo ningun producto; no se pisa el catalogo anterior.")
-    bajar_fotos(datos, os.path.dirname(o.salida) or ".")
-    with open(o.salida, "w", encoding="utf-8") as f:
-        f.write(render(datos, o.nombre, o.whatsapp))
+    carpeta = os.path.dirname(o.salida) or "."
+    bajar_fotos(datos, carpeta)
+    escribir(o.salida, render(datos, o.nombre, o.whatsapp, "propio", planilla_url))
     print(f"{o.salida}: {len(datos)} productos")
+    for r in revendedores:
+        ruta = os.path.join(carpeta, "r", r["codigo"], "index.html")
+        lista = para_revendedor(datos, margen_marco, r["margen"], o.redondeo)
+        escribir(ruta, render(lista, r["nombre"] or o.nombre, r["wa"], r["codigo"], planilla_url))
+        print(f"{ruta}: catalogo de {r['codigo']}")
