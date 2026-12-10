@@ -126,8 +126,10 @@ def _base(token):
     return re.sub(r"[)\],.;:]+$", "", re.sub(r"^[(\[]+", "", token))
 
 def _es_codigo(token):
-    partes = _base(token).split("/")
-    return all(p and any(r.match(p) for r in _COD) for p in partes)
+    primera, *resto = _base(token).split("/")
+    es = lambda p: bool(p) and any(r.match(p) for r in _COD)
+    # "FT041/FT066" o "S-2191-01/02/03"
+    return es(primera) and all(es(p) or re.fullmatch(r"\d{1,4}", p) for p in resto)
 
 def limpiar_nombre(nombre):
     tokens = [t for t in _PREFIJO.sub(" ", nombre).split() if not _es_codigo(t)]
