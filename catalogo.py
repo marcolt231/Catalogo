@@ -323,6 +323,7 @@ dialog::backdrop{background:#13213c99}
 dialog h3{margin:0 0 6px;font-size:1.4rem;font-family:"Bricolage Grotesque",sans-serif}
 .item{display:grid;grid-template-columns:1fr 130px;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #dde4f0}
 .total{display:flex;justify-content:space-between;font-weight:700;font-size:1.2rem;padding:14px 0}
+.total.gan{color:var(--verde);padding-top:0}
 #enviar{display:block;text-align:center;padding:15px;border-radius:99px;background:var(--verde);color:#fff;font-weight:700;text-decoration:none}
 #cerrar{width:100%;padding:12px;margin-top:8px;background:none;font-weight:600}
 footer{padding:28px 14px;font-size:.85rem;color:#4a5875;text-align:center}
@@ -338,7 +339,7 @@ footer{padding:28px 14px;font-size:.85rem;color:#4a5875;text-align:center}
 <main class="ancho"><div id="m"></div><p id="vacio" hidden>No encontramos ese producto. Probá con otra palabra o elegí “Todo”.</p><button id="mas" hidden>Ver más productos</button></main>
 <footer class="ancho">Precios actualizados el __FECHA__. Sujetos a disponibilidad de stock.</footer>
 <button id="barraPedido" hidden></button>
-<dialog id="d" aria-label="Tu pedido"><h3>Tu pedido</h3><div id="lista"></div><div class="total"><span>Total</span><span id="total"></span></div><a id="enviar" target="_blank" rel="noopener">Enviar pedido por WhatsApp</a><button id="cerrar">Seguir mirando</button></dialog>
+<dialog id="d" aria-label="Tu pedido"><h3>Tu pedido</h3><div id="lista"></div><div class="total"><span>Total</span><span id="total"></span></div><div class="total gan" id="ganFila" hidden><span>Ganancia</span><span id="gan"></span></div><a id="enviar" target="_blank" rel="noopener">Enviar pedido por WhatsApp</a><button id="cerrar">Seguir mirando</button></dialog>
 <script>
 const D=__DATOS__, WA="__WA__", CAT=__CAT__, REG=__REG__, INTRO=__INTRO__, CLAVE="pedido-"+CAT;
 const $=id=>document.getElementById(id);
@@ -387,9 +388,10 @@ function resumen(){
   const unidades=items.reduce((s,[,n])=>s+n,0),total=items.reduce((s,[p,n])=>s+p.p*n,0);
   $("barraPedido").hidden=!unidades;
   $("barraPedido").replaceChildren(el("span","","Ver pedido ("+unidades+")"),el("span","",plata(total)));
-  $("total").textContent=plata(total);
+  const ganancia=items.reduce((s,[p,n])=>s+(p.pv?(p.pv-p.p)*n:0),0);
+  $("total").textContent=plata(total);$("gan").textContent=plata(ganancia);$("ganFila").hidden=!ganancia;
   if(unidades&&!numero)numero=nuevoNumero();
-  const texto=[INTRO+" (N° "+numero+"):",...items.map(([p,n])=>n+" x "+completo(p)+" (ref. "+p.id+") - "+plata(p.p*n)+(p.v?" (consultar opciones)":"")),"Total: "+plata(total)].join("\n");
+  const texto=[INTRO+" (N° "+numero+"):",...items.map(([p,n])=>n+" x "+completo(p)+" (ref. "+p.id+") - "+plata(p.p*n)+(p.v?" (consultar opciones)":"")),"*Total: "+plata(total)+"*",...(ganancia?["*Ganancia: "+plata(ganancia)+"*"]:[])].join("\n");
   $("enviar").href="https://wa.me/"+WA+"?text="+encodeURIComponent(texto);
   $("enviar").hidden=!unidades;
 }
