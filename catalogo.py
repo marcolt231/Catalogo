@@ -205,9 +205,9 @@ def revendedores_validos(conf):
         if str(r.get("activo", "")).strip().lower() not in ACTIVO:
             continue
         codigo = str(r.get("codigo", "")).strip().lower()
-        donde = f"Revendedores, fila {fila} ({codigo or 'sin codigo'})"
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,29}", codigo) or codigo in RESERVADOS:
-            raise ValueError(f"{donde}: el codigo va en minusculas, numeros o guiones")
+        donde = f"Revendedores, fila {fila}"  # sin el codigo: el log es publico
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,29}", codigo) or codigo in RESERVADOS:
+            raise ValueError(f"{donde}: el codigo va sin espacios ni acentos (letras, numeros, - o _)")
         if codigo in vistos:
             raise ValueError(f"{donde}: codigo repetido")
         vistos.add(codigo)
