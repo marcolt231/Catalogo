@@ -4,7 +4,7 @@ on:
     - cron: "17 10,16,22 * * *"   # 07:17, 13:17 y 19:17 hora Argentina
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write   # solo para el cambio vacio que mantiene viva la tarea programada
   pages: write
   id-token: write
 concurrency:
@@ -15,6 +15,9 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - name: Recuperar fotos ya bajadas
@@ -30,13 +33,36 @@ jobs:
           PLANILLA_URL: ${{ secrets.PLANILLA_URL }}
           PLANILLA_TOKEN: ${{ secrets.PLANILLA_TOKEN }}
           NOMBRE: ${{ vars.NOMBRE || 'Catálogo' }}
+          SITIO: ${{ vars.SITIO }}
         run: |
           test -n "$MARGEN" || { echo "Falta el secreto MARGEN"; exit 1; }
           test -n "$FUENTE" || { echo "Falta el secreto FUENTE"; exit 1; }
           mkdir -p site
           python3 catalogo.py --margen "$MARGEN" --nombre "$NOMBRE" --whatsapp 5493548604451 --salida site/index.html
+
+      # Publicacion principal: Cloudflare Pages (se activa cuando estan las dos claves)
+      - name: Publicar en Cloudflare
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          npx --yes wrangler@4 pages project create compralo --production-branch main 2>/dev/null \
+            && echo "proyecto creado" || echo "el proyecto ya existia"
+          npx --yes wrangler@4 pages deploy site --project-name compralo --branch main --commit-dirty=true
+
+      # Publicacion anterior en GitHub Pages: queda mientras dura la migracion
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      # GitHub pausa las tareas programadas si el repositorio pasa 60 dias sin cambios
+      - name: Mantener activa la tarea programada
+        if: ${{ github.event_name == 'schedule' }}
+        run: |
+          ultimo=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - ultimo )) -gt $(( 45 * 86400 )) ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Mantener activa la actualizacion automatica"
+            git push
+          fi
