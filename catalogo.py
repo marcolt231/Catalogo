@@ -182,6 +182,7 @@ def leer_planilla(url, token, sitio=""):
     return conf
 
 ACTIVO = {"si", "sí", "s", "x", "true", "verdadero", "1"}
+RESERVADOS = {"propio", "img", "r", "index"}  # no pueden ser codigo de revendedor
 
 def leer_parte(valor, por_defecto=None):
     """Tu parte del margen, en % (0 a 100). Vacio = la de por defecto."""
@@ -205,7 +206,7 @@ def revendedores_validos(conf):
             continue
         codigo = str(r.get("codigo", "")).strip().lower()
         donde = f"Revendedores, fila {fila} ({codigo or 'sin codigo'})"
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,29}", codigo) or codigo == "propio":
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,29}", codigo) or codigo in RESERVADOS:
             raise ValueError(f"{donde}: el codigo va en minusculas, numeros o guiones")
         if codigo in vistos:
             raise ValueError(f"{donde}: codigo repetido")
@@ -218,7 +219,7 @@ def revendedores_validos(conf):
         except ValueError as e:
             raise ValueError(f"{donde}: {e}")
         salida.append({"codigo": codigo, "nombre": str(r.get("nombre", "")).strip(),
-                       "wa": wa, "parte": parte})
+                       "persona": str(r.get("persona", "")).strip(), "wa": wa, "parte": parte})
     return salida
 
 def precio_revendedor(costo, publico, parte, redondeo=100):
@@ -457,16 +458,18 @@ if __name__ == "__main__":
     escribir(o.salida, render(datos, o.nombre, o.whatsapp, "propio", planilla_url))
     print(f"{o.salida}: {len(datos)} productos")
     for r in revendedores:
-        nombre = r["nombre"] or o.nombre
-        # catalogo para sus clientes: mismos precios que el tuyo, pedidos a su WhatsApp
-        base = os.path.join(carpeta, "r", r["codigo"])
+        tienda = r["nombre"] or o.nombre
+        persona = r["persona"] or tienda
+        quien = persona if persona == tienda else f"{persona} ({tienda})"
+        # catalogo para sus clientes (tudominio/codigo): tus precios, pedidos a su WhatsApp
+        base = os.path.join(carpeta, r["codigo"])
         escribir(os.path.join(base, "index.html"),
-                 render(con_prefijo(datos, "../../"), nombre, r["wa"], r["codigo"], planilla_url, indexar=False))
+                 render(con_prefijo(datos, "../"), tienda, r["wa"], r["codigo"], planilla_url, indexar=False))
         # lista privada: lo que te paga y lo que gana; sus pedidos te llegan a vos
-        privada = con_prefijo(lista_revendedor(datos, r["parte"], o.redondeo), "../../../")
+        privada = con_prefijo(lista_revendedor(datos, r["parte"], o.redondeo), "../../")
         escribir(os.path.join(base, "lista-" + clave_lista(planilla_token, r["codigo"]), "index.html"),
-                 render(privada, f"Lista de {nombre}", o.whatsapp, r["codigo"] + "/compra", planilla_url,
+                 render(privada, f"Lista de {persona}", o.whatsapp, r["codigo"] + "/compra", planilla_url,
                         bajada="Lo que pagás vos y lo que ganás en cada producto. Armá tu pedido y me llega por WhatsApp.",
-                        intro=f"Hola! Soy {nombre}, quiero hacer este pedido de revendedor", indexar=False))
+                        intro=f"Hola! Soy {quien}, quiero hacer este pedido de revendedor", indexar=False))
     if revendedores:  # el log de un repositorio publico lo puede leer cualquiera: solo la cantidad
         print(f"catalogos de revendedores: {len(revendedores)}")

@@ -10,14 +10,15 @@
  *
  * Precios: el cliente del revendedor paga lo mismo que en tu catálogo. De la
  * ganancia (precio - costo), "Tu parte del margen" es para vos y el resto para él.
+ * "Nombre de la tienda" es el título que ven sus clientes.
  * Los links de cada revendedor aparecen solos después de la siguiente actualización.
  */
 const HOJA_REV = 'Revendedores';
 const HOJA_CONF = 'Configuración';
 const HOJA_PED = 'Pedidos';
 const HOJA_RES = 'Resumen';
-const ENCABEZADO_REV = ['Código', 'Nombre en el catálogo', 'WhatsApp', 'Tu parte del margen %', 'Activo',
-  'Catálogo para sus clientes', 'Lista privada del revendedor'];
+const ENCABEZADO_REV = ['Código', 'Nombre de la tienda', 'Nombre del revendedor', 'WhatsApp',
+  'Tu parte del margen %', 'Activo', 'Catálogo para sus clientes', 'Lista privada del revendedor'];
 const ENCABEZADO_PED = ['Fecha', 'Catálogo', 'Tipo', 'Pedido', 'Producto', 'Ref.', 'Cantidad', 'Precio', 'Subtotal'];
 
 function configurar() {
@@ -31,11 +32,11 @@ function configurar() {
 
   const rev = hoja_(ss, HOJA_REV);
   if (rev.getLastRow() === 0) {
-    rev.getRange('A:C').setNumberFormat('@');  // código, nombre y WhatsApp como texto
+    rev.getRange('A:D').setNumberFormat('@');  // código, nombres y WhatsApp como texto
     rev.getRange(1, 1, 1, ENCABEZADO_REV.length).setValues([ENCABEZADO_REV]).setFontWeight('bold');
-    rev.getRange(2, 1, 1, 5).setValues([['ejemplo', 'Tienda de ejemplo', '5493510000000', '', 'NO']]);
+    rev.getRange(2, 1, 1, 6).setValues([['ejemplo', 'Regalos de Ejemplo', 'Juan', '5493510000000', '', 'NO']]);
     rev.setFrozenRows(1);
-    rev.getRange('E2:E200').setDataValidation(
+    rev.getRange('F2:F200').setDataValidation(
       SpreadsheetApp.newDataValidation().requireValueInList(['SI', 'NO'], true).build());
   }
 
@@ -97,23 +98,24 @@ function doGet(e) {
   const parte = ss.getSheetByName(HOJA_CONF).getRange('B1').getDisplayValue();
   const rev = ss.getSheetByName(HOJA_REV);
   const filas = Math.max(rev.getLastRow() - 1, 0);
-  const valores = filas ? rev.getRange(2, 1, filas, 5).getValues() : [];
-  const vistos = filas ? rev.getRange(2, 1, filas, 5).getDisplayValues() : [];
+  const valores = filas ? rev.getRange(2, 1, filas, 6).getValues() : [];
+  const vistos = filas ? rev.getRange(2, 1, filas, 6).getDisplayValues() : [];
   const revendedores = valores.map(function (r, i) {
     return {
       codigo: String(r[0]).trim(),
       nombre: String(r[1]).trim(),
-      whatsapp: String(r[2]).replace(/\D/g, ''),
-      parte: vistos[i][3],
-      activo: String(vistos[i][4]).trim(),
+      persona: String(r[2]).trim(),
+      whatsapp: String(r[3]).replace(/\D/g, ''),
+      parte: vistos[i][4],
+      activo: String(vistos[i][5]).trim(),
     };
   });
   const sitio = String(e.parameter.sitio || '');
   if (filas && /^https:\/\/[^\s"]+\/$/.test(sitio)) {
-    rev.getRange(2, 6, filas, 2).setValues(revendedores.map(function (r) {
+    rev.getRange(2, 7, filas, 2).setValues(revendedores.map(function (r) {
       const codigo = r.codigo.toLowerCase();
       if (!codigo) return ['', ''];
-      const base = sitio + 'r/' + codigo + '/';
+      const base = sitio + codigo + '/';
       return [base, base + 'lista-' + claveLista_(token, codigo) + '/'];
     }));
   }
