@@ -1,0 +1,8 @@
+name = "compralo-reloj"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false   # no publica ninguna pagina: solo corre a horario
+
+[triggers]
+# Hora UTC: 07:17, 13:17 y 19:17 en Argentina
+crons = ["17 10,16,22 * * *"]

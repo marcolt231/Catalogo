@@ -1,0 +1,41 @@
+name: Instalar reloj en Cloudflare
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["reloj/**", ".github/workflows/reloj.yml"]
+permissions:
+  contents: read
+jobs:
+  instalar:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Revisar claves
+        id: claves
+        run: |
+          if [ -z "$GH_DISPATCH_TOKEN" ]; then
+            echo "Todavia falta el secreto GH_DISPATCH_TOKEN: no se instala el reloj."
+            echo "listo=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "listo=si" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Probar que la clave de GitHub puede lanzar la actualizacion
+        if: steps.claves.outputs.listo == 'si'
+        run: |
+          codigo=$(curl -s -o /tmp/r.txt -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $GH_DISPATCH_TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/${{ github.repository }}/actions/workflows/catalogo.yml/dispatches \
+            -d '{"ref":"main"}')
+          [ "$codigo" = "204" ] || { echo "La clave GH_DISPATCH_TOKEN no funciona (GitHub respondio $codigo)"; head -c 300 /tmp/r.txt; exit 1; }
+          echo "La clave funciona: se lanzo una actualizacion de prueba."
+      - name: Instalar el reloj en Cloudflare
+        if: steps.claves.outputs.listo == 'si'
+        working-directory: reloj
+        run: |
+          npx --yes wrangler@4 deploy
+          printf '%s' "$GH_DISPATCH_TOKEN" | npx --yes wrangler@4 secret put GH_TOKEN
