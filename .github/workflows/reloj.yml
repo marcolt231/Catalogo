@@ -33,9 +33,18 @@ jobs:
             -d '{"ref":"main"}')
           [ "$codigo" = "204" ] || { echo "La clave GH_DISPATCH_TOKEN no funciona (GitHub respondio $codigo)"; head -c 300 /tmp/r.txt; exit 1; }
           echo "La clave funciona: se lanzo una actualizacion de prueba."
+      - name: Diagnostico de permisos de Cloudflare
+        if: steps.claves.outputs.listo == 'si'
+        run: |
+          base=https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID
+          for ruta in tokens/verify workers/scripts workers/subdomain pages/projects; do
+            r=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/$ruta")
+            echo "$ruta -> $(echo "$r" | jq -c '{success, errors: [.errors[]? | {code, message}], status: .result.status?}')"
+          done
       - name: Instalar el reloj en Cloudflare
         if: steps.claves.outputs.listo == 'si'
         working-directory: reloj
         run: |
+          WRANGLER_LOG=debug npx --yes wrangler@4 deploy 2>&1 | grep -E "^-- START CF API REQUEST|^(GET|PUT|POST|PATCH|DELETE) |^HEADERS|^RESPONSE|status|ERROR|Uploaded|Deployed|schedule" | grep -vi "authorization" || true
           npx --yes wrangler@4 deploy
           printf '%s' "$GH_DISPATCH_TOKEN" | npx --yes wrangler@4 secret put GH_TOKEN
