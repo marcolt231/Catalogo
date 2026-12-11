@@ -5,4 +5,4 @@ workers_dev = false   # no publica ninguna pagina: solo corre a horario
 
 [triggers]
 # Hora UTC: 07:17, 13:17 y 19:17 en Argentina
-crons = ["17 10,16,22 * * *", "35,45 12 * * *"]   # 35,45 12 = PRUEBA 9:35 y 9:45 (sacar despues)
+crons = ["17 10,16,22 * * *"]
