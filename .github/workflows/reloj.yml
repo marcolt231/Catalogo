@@ -25,7 +25,7 @@ jobs:
             echo "listo=si" >> "$GITHUB_OUTPUT"
           fi
       - name: Probar que la clave de GitHub puede lanzar la actualizacion
-        if: steps.claves.outputs.listo == 'si'
+        if: steps.claves.outputs.listo == 'si' && github.event_name == 'workflow_dispatch'
         run: |
           codigo=$(curl -s -o /tmp/r.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bearer $GH_DISPATCH_TOKEN" -H "Accept: application/vnd.github+json" \
