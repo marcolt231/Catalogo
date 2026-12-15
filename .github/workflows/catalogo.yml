@@ -58,10 +58,13 @@ jobs:
           else
             echo "carpeta=site" >> "$GITHUB_OUTPUT"
           fi
+      # si GitHub falla aca, compralo.ar ya quedo publicado: no marcar la actualizacion como fallida
       - uses: actions/upload-pages-artifact@v3
+        continue-on-error: true
         with:
           path: ${{ steps.gh.outputs.carpeta }}
       - id: deploy
+        continue-on-error: true
         uses: actions/deploy-pages@v4
 
       # GitHub pausa las tareas programadas si el repositorio pasa 60 dias sin cambios
