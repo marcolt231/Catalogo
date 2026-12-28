@@ -51,6 +51,7 @@ export async function onRequest({ request, env }) {
       const actividad = opcion && opcion === opciones[cfg.conDetalle] ? texto(p.actividad).slice(0, 80) : "";
       if (!nombre) return resp({ ok: false, error: "Falta el nombre" });
       if (!opcion) return resp({ ok: false, error: "Elegí una opción" });
+      if ((cfg.sinClases || []).includes(fecha)) return resp({ ok: false, error: cfg.sinClasesTexto || "Ese día no hay clases" });
       const r = await env.DB.prepare(
         `INSERT INTO retiros (fecha, nombre, opcion, actividad) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(fecha) DO UPDATE SET nombre = excluded.nombre, opcion = excluded.opcion,

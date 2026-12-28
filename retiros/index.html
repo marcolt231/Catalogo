@@ -22,6 +22,7 @@
   .dia { background:var(--tarjeta); border:1px solid var(--linea); border-radius:12px; padding:12px 14px; margin-bottom:8px; }
   .dia.libre.viaja { border:2px solid var(--naranja); }
   .dia.tomado { background:var(--verde-claro); border-color:#cfe8da; }
+  .dia.cerrado { background:#f3efeb; color:var(--suave); }
   .fila { display:flex; align-items:center; justify-content:space-between; gap:10px; }
   .fecha { font-weight:600; }
   .hoy { font-size:12px; background:var(--texto); color:#fff; border-radius:6px; padding:2px 6px; margin-left:6px; vertical-align:2px; }
@@ -48,7 +49,7 @@
   <p class="sub" id="subtitulo"></p>
   <div id="avisos"></div>
   <label class="nombre" for="nombre">Tu nombre</label>
-  <input id="nombre" type="text" maxlength="40" placeholder="Tu nombre y cómo te conocen" autocomplete="name">
+  <input id="nombre" type="text" maxlength="40" placeholder="Nombre" autocomplete="name">
   <div id="dias"><p class="sub" style="margin-top:20px">Cargando…</p></div>
   <p class="pie">Si te anotaste por error, tocá “Ya no puedo” en tu día.</p>
 </main>
@@ -145,8 +146,13 @@ function dibujar() {
     if (sem !== semanaActual) { html += `<div class="semana">${sem}</div>`; semanaActual = sem; }
     const titulo = DIAS_SEM[d.getDay()].replace(/^./, c => c.toUpperCase()) + " " + d.getDate() + "/" + (d.getMonth() + 1);
     const viaja = info.viaja ? `<span class="badge">${esc(cfg.quien)} viaja</span>` : "";
-    const clases = ["dia", info.nombre ? "tomado" : "libre", info.viaja ? "viaja" : ""].join(" ");
+    const cerrado = (cfg.sinClases || []).includes(f);
+    const clases = ["dia", cerrado ? "cerrado" : info.nombre ? "tomado" : "libre", info.viaja && !cerrado ? "viaja" : ""].join(" ");
     html += `<div class="${clases}" data-fecha="${f}"><div class="fila"><div><span class="fecha">${titulo}</span>${f === hoyIso ? '<span class="hoy">hoy</span>' : ""}</div>`;
+    if (cerrado) {
+      html += `</div><div class="quien" style="color:var(--suave)">${esc(cfg.sinClasesTexto || "No hay clases")}</div></div>`;
+      continue;
+    }
     if (info.nombre) {
       const que = info.actividad ? info.opcion + ": " + info.actividad : (info.opcion || "");
       html += `${viaja}</div><div class="quien">Busca: <b>${esc(info.nombre)}</b>${que ? " · " + esc(que) : ""}</div>`;
