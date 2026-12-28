@@ -19,8 +19,10 @@ jobs:
         working-directory: retiros-api
     steps:
       - uses: actions/checkout@v4
-      - name: Publicar en Cloudflare
+      - name: Crear el proyecto en Cloudflare (si no existe)
+        working-directory: .
         run: |
-          npx --yes wrangler@4 pages project create compralo-retiros --production-branch main 2>/dev/null \
-            && echo "proyecto creado" || echo "el proyecto ya existia"
-          npx --yes wrangler@4 pages deploy --branch main --commit-dirty=true
+          npx --yes wrangler@4 pages project create compralo-retiros --production-branch main \
+            && echo "proyecto creado" || echo "no se creo (puede que ya exista)"
+      - name: Publicar en Cloudflare
+        run: npx --yes wrangler@4 pages deploy --branch main --commit-dirty=true
