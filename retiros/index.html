@@ -205,7 +205,9 @@ document.addEventListener("click", async ev => {
     dibujar();
   }
 });
-nombreInput.addEventListener("change", dibujar);
+// Redibuja mientras escribe (no al salir del campo: eso se comía el toque en "Me anoto")
+let esperaNombre;
+nombreInput.addEventListener("input", () => { clearTimeout(esperaNombre); esperaNombre = setTimeout(() => { if (!abierto) dibujar(); }, 400); });
 
 async function refrescar() {
   if (abierto) return;   // no pisar a quien está anotándose
