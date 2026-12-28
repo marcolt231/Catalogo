@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Retiros</title>
+<style>
+  :root { --fondo:#fdf8f3; --tarjeta:#fff; --texto:#2b2622; --suave:#7a716a; --linea:#ece3da;
+          --verde:#2f8a5b; --verde-claro:#e6f4ec; --naranja:#c4621b; --naranja-claro:#fdeedd; --boton:#e2573b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+         background:var(--fondo); color:var(--texto); font-size:16px; }
+  main { max-width:520px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  .sub { color:var(--suave); margin:0 0 18px; }
+  .aviso { background:var(--naranja-claro); color:#8a4512; padding:10px 12px; border-radius:10px; font-size:14px; margin-bottom:14px; }
+  .error { background:#fde4e1; color:#9b2c1d; }
+  label.nombre { display:block; font-weight:600; margin-bottom:6px; }
+  input[type=text] { width:100%; padding:12px; font-size:16px; border:1px solid var(--linea); border-radius:10px; background:#fff; }
+  .semana { margin:22px 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--suave); }
+  .dia { background:var(--tarjeta); border:1px solid var(--linea); border-radius:12px; padding:12px 14px; margin-bottom:8px; }
+  .dia.libre.viaja { border:2px solid var(--naranja); }
+  .dia.tomado { background:var(--verde-claro); border-color:#cfe8da; }
+  .fila { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .fecha { font-weight:600; }
+  .hoy { font-size:12px; background:var(--texto); color:#fff; border-radius:6px; padding:2px 6px; margin-left:6px; vertical-align:2px; }
+  .badge { font-size:12px; font-weight:600; color:var(--naranja); background:var(--naranja-claro); border-radius:6px; padding:3px 7px; white-space:nowrap; }
+  .quien { margin-top:6px; color:#22553a; }
+  .quien b { color:var(--verde); }
+  .pide { margin-top:6px; color:var(--naranja); font-size:14px; }
+  button { font-size:15px; border-radius:10px; border:0; padding:10px 14px; cursor:pointer; font-weight:600; }
+  .anotar { background:var(--boton); color:#fff; white-space:nowrap; }
+  .chico { background:none; color:var(--suave); padding:6px 0; font-weight:500; text-decoration:underline; font-size:14px; }
+  .form { margin-top:12px; border-top:1px dashed var(--linea); padding-top:12px; }
+  .opcion { display:block; width:100%; text-align:left; background:#f6f1ec; color:var(--texto); margin-bottom:8px; border:2px solid transparent; font-weight:500; }
+  .opcion.elegida { border-color:var(--boton); background:#fff; }
+  .acciones { display:flex; gap:10px; margin-top:10px; }
+  .confirmar { background:var(--boton); color:#fff; flex:1; }
+  .cancelar { background:#eee; color:var(--texto); }
+  button:disabled { opacity:.5; }
+  .pie { margin-top:26px; font-size:13px; color:var(--suave); text-align:center; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="titulo">Retiros</h1>
+  <p class="sub" id="subtitulo"></p>
+  <div id="avisos"></div>
+  <label class="nombre" for="nombre">Tu nombre</label>
+  <input id="nombre" type="text" maxlength="40" placeholder="Tu nombre y cómo te conocen" autocomplete="name">
+  <div id="dias"><p class="sub" style="margin-top:20px">Cargando…</p></div>
+  <p class="pie">Si te anotaste por error, tocá “Ya no puedo” en tu día.</p>
+</main>
+<script>
+// Dirección de la planilla (la app web de Apps Script, termina en /exec).
+// Vacía = modo de prueba: lo que se anota queda solo en este teléfono.
+const API = "https://compralo-retiros.pages.dev/api";
+const CLAVE = new URLSearchParams(location.search).get("k") || "";
+const VIAJES = location.hash === "#viajes";   // link con #viajes: marca los días que hay que cubrir
+const SEMANAS = 4;
+// Los textos vienen de la base junto con los días (cfg), no están en este archivo.
+let cfg = { titulo: "Retiros", subtitulo: "", pregunta: "¿Qué hacés después?", opciones: [], conDetalle: -1,
+            detalle: "¿Qué? (opcional)", quien: "", pide: "" };
+let OPCIONES = [];
+function aplicarCfg(c) {
+  if (!c) return;
+  cfg = Object.assign(cfg, c); OPCIONES = cfg.opciones || [];
+  document.title = cfg.titulo; $("#titulo").textContent = cfg.titulo; $("#subtitulo").textContent = cfg.subtitulo;
+}
+const DIAS_SEM = ["domingo","lunes","martes","miércoles","jueves","viernes","sábado"];
+const MESES = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+
+const $ = s => document.querySelector(s);
+const memoria = {};
+const guardado = {
+  get(k) { try { return guardado.get(k); } catch (e) { return memoria[k] ?? null; } },
+  set(k, v) { try { guardado.set(k, v); } catch (e) { memoria[k] = v; } },
+};
+const nombreInput = $("#nombre");
+nombreInput.value = guardado.get("retiros-nombre") || "";
+nombreInput.addEventListener("input", () => guardado.set("retiros-nombre", nombreInput.value.trim()));
+
+let datos = {};        // fecha -> {nombre, opcion, actividad, viaja}
+let abierto = null;    // fecha con el formulario abierto
+let elegida = null;    // opción elegida en el formulario
+let ocupado = false;
+
+function iso(d) {
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function diasHabiles() {
+  const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  const lunes = new Date(hoy); lunes.setDate(hoy.getDate() - ((hoy.getDay() + 6) % 7));
+  const lista = [];
+  for (let i = 0; i < SEMANAS * 7; i++) {
+    const d = new Date(lunes); d.setDate(lunes.getDate() + i);
+    if (d.getDay() === 0 || d.getDay() === 6 || d < hoy) continue;
+    lista.push(d);
+  }
+  return lista;
+}
+function esc(t) { return String(t || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function avisar(texto, error) {
+  $("#avisos").innerHTML = texto ? `<div class="aviso ${error ? "error" : ""}">${esc(texto)}</div>` : "";
+}
+
+// ---- Guardado: planilla (API) o este teléfono (modo de prueba) ----
+function guardarLocal() { guardado.set("retiros-prueba", JSON.stringify(datos)); }
+function cargarDias(lista) { datos = {}; (lista || []).forEach(d => datos[d.fecha] = d); }
+
+async function traer() {
+  if (!API) { datos = JSON.parse(guardado.get("retiros-prueba") || "{}"); return; }
+  const r = await fetch(API + "?k=" + encodeURIComponent(CLAVE) + "&t=" + Date.now());
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || "Error");
+  aplicarCfg(j.cfg); cargarDias(j.dias);
+}
+async function enviar(cuerpo) {
+  if (!API) {
+    const d = datos[cuerpo.fecha] || { fecha: cuerpo.fecha, viaja: false };
+    if (cuerpo.accion === "anotar") {
+      if (d.nombre) return { ok: false, error: "ocupado", nombre: d.nombre };
+      Object.assign(d, { nombre: cuerpo.nombre, opcion: cuerpo.opcion, actividad: cuerpo.actividad });
+    } else if (cuerpo.accion === "viaje") { d.viaja = !!cuerpo.valor; }
+    else { Object.assign(d, { nombre: "", opcion: "", actividad: "" }); }
+    datos[cuerpo.fecha] = d; guardarLocal();
+    return { ok: true };
+  }
+  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ k: CLAVE }, cuerpo)) });
+  const j = await r.json();
+  if (j.dias) cargarDias(j.dias);
+  return j;
+}
+
+// ---- Pantalla ----
+function dibujar() {
+  const hoyIso = iso(new Date());
+  const yo = nombreInput.value.trim().toLowerCase();
+  let html = "", semanaActual = "";
+  for (const d of diasHabiles()) {
+    const f = iso(d), info = datos[f] || {};
+    const lunes = new Date(d); lunes.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    const sem = "Semana del " + lunes.getDate() + " de " + MESES[lunes.getMonth()];
+    if (sem !== semanaActual) { html += `<div class="semana">${sem}</div>`; semanaActual = sem; }
+    const titulo = DIAS_SEM[d.getDay()].replace(/^./, c => c.toUpperCase()) + " " + d.getDate() + "/" + (d.getMonth() + 1);
+    const viaja = info.viaja ? `<span class="badge">${esc(cfg.quien)} viaja</span>` : "";
+    const clases = ["dia", info.nombre ? "tomado" : "libre", info.viaja ? "viaja" : ""].join(" ");
+    html += `<div class="${clases}" data-fecha="${f}"><div class="fila"><div><span class="fecha">${titulo}</span>${f === hoyIso ? '<span class="hoy">hoy</span>' : ""}</div>`;
+    if (info.nombre) {
+      const que = info.actividad ? info.opcion + ": " + info.actividad : (info.opcion || "");
+      html += `${viaja}</div><div class="quien">Busca: <b>${esc(info.nombre)}</b>${que ? " · " + esc(que) : ""}</div>`;
+      if (yo && info.nombre.toLowerCase() === yo) html += `<button class="chico" data-liberar="${f}">Ya no puedo</button>`;
+    } else if (abierto === f) {
+      html += `${viaja}</div>${formulario(f)}`;
+    } else {
+      html += `<div class="fila">${viaja}<button class="anotar" data-abrir="${f}">Me anoto</button></div></div>`;
+      if (info.viaja && cfg.pide) html += `<div class="pide">${esc(cfg.pide)}</div>`;
+    }
+    if (VIAJES) html += `<button class="chico" data-viaje="${f}" data-valor="${info.viaja ? "" : "1"}">${info.viaja ? "Ya no viajo este día" : "Viajo este día"}</button>`;
+    html += `</div>`;
+  }
+  $("#dias").innerHTML = html;
+}
+function formulario(f) {
+  const act = elegida && elegida === OPCIONES[cfg.conDetalle]
+    ? `<input id="actividad" type="text" maxlength="80" placeholder="${esc(cfg.detalle)}">` : "";
+  return `<div class="form"><div style="margin-bottom:8px;font-weight:600">${esc(cfg.pregunta)}</div>
+    ${OPCIONES.map(o => `<button class="opcion ${elegida === o ? "elegida" : ""}" data-opcion="${esc(o)}">${esc(o)}</button>`).join("")}
+    ${act}
+    <div class="acciones"><button class="cancelar" data-cancelar="1">Cancelar</button>
+    <button class="confirmar" data-confirmar="${f}" ${elegida && !ocupado ? "" : "disabled"}>Confirmar</button></div></div>`;
+}
+
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("button"); if (!b) return;
+  if (b.dataset.abrir) {
+    if (!nombreInput.value.trim()) { avisar("Primero escribí tu nombre arriba."); nombreInput.focus(); return; }
+    avisar(""); abierto = b.dataset.abrir; elegida = null; dibujar();
+  } else if (b.dataset.opcion) {
+    const act = $("#actividad") ? $("#actividad").value : "";
+    elegida = b.dataset.opcion; dibujar();
+    if ($("#actividad")) { $("#actividad").value = act; $("#actividad").focus(); }
+  } else if (b.dataset.cancelar) {
+    abierto = null; elegida = null; dibujar();
+  } else if (b.dataset.confirmar) {
+    const fecha = b.dataset.confirmar;
+    const actividad = $("#actividad") ? $("#actividad").value.trim() : "";
+    ocupado = true; b.disabled = true; b.textContent = "Guardando…";
+    try {
+      const j = await enviar({ accion: "anotar", fecha, nombre: nombreInput.value.trim(), opcion: elegida, actividad });
+      if (j.ok) avisar("¡Listo, quedaste anotado/a! Gracias 💛");
+      else if (j.error === "ocupado") avisar("Ese día ya lo tomó " + j.nombre + " recién.", true);
+      else avisar(j.error || "No se pudo guardar, probá de nuevo.", true);
+    } catch (e) { avisar("No se pudo guardar. Revisá la conexión y probá de nuevo.", true); }
+    ocupado = false; abierto = null; elegida = null; dibujar();
+  } else if (b.dataset.viaje) {
+    try { const j = await enviar({ accion: "viaje", fecha: b.dataset.viaje, valor: !!b.dataset.valor }); if (!j.ok) avisar(j.error, true); }
+    catch (e) { avisar("No se pudo guardar. Probá de nuevo.", true); }
+    dibujar();
+  } else if (b.dataset.liberar) {
+    if (!b.dataset.seguro) { b.dataset.seguro = "1"; b.textContent = "Tocá de nuevo para bajarte de este día"; return; }
+    try { const j = await enviar({ accion: "liberar", fecha: b.dataset.liberar }); if (!j.ok) avisar(j.error, true); else avisar("Listo, el día quedó libre."); }
+    catch (e) { avisar("No se pudo guardar. Probá de nuevo.", true); }
+    dibujar();
+  }
+});
+nombreInput.addEventListener("change", dibujar);
+
+async function refrescar() {
+  if (abierto) return;   // no pisar a quien está anotándose
+  try { await traer(); dibujar(); }
+  catch (e) { avisar(e.message === "Link inválido" ? "Este link no es el correcto. Pedile el link al que te lo pasó." : "No pude cargar los días. Revisá la conexión y recargá la página.", true); }
+}
+if (!API) avisar("Modo de prueba: lo que anotes queda solo en este teléfono.");
+else if (VIAJES) avisar("Tocá “Viajo este día” en los días que no estás.");
+refrescar();
+setInterval(refrescar, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refrescar(); });
+</script>
+</body>
+</html>

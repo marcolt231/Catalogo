@@ -1,0 +1,11 @@
+# Guardado de la pagina /retiros/ de compralo.ar.
+# Proyecto aparte del catalogo: si esto falla, el catalogo no se toca.
+# Los textos de la pagina y la clave de acceso viven en la base, no en este repositorio.
+name = "compralo-retiros"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "compralo-retiros"
+database_id = "b3ebd9f7-d8de-4d51-a82f-38cfd8393165"

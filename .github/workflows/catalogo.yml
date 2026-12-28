@@ -39,6 +39,8 @@ jobs:
           test -n "$FUENTE" || { echo "Falta el secreto FUENTE"; exit 1; }
           mkdir -p site
           python3 catalogo.py --margen "$MARGEN" --nombre "$NOMBRE" --whatsapp 5493548604451 --salida site/index.html
+          # Pagina de retiros: aparte, no toca el catalogo
+          if [ -d retiros ]; then rm -rf site/retiros && cp -r retiros site/retiros; fi
 
       # Publicacion principal: Cloudflare Pages (se activa cuando estan las dos claves)
       - name: Publicar en Cloudflare
