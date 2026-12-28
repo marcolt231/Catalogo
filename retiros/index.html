@@ -40,6 +40,9 @@
   .confirmar { background:var(--boton); color:#fff; flex:1; }
   .cancelar { background:#eee; color:var(--texto); }
   button:disabled { opacity:.5; }
+  .info { background:#fff; border:1px solid var(--linea); border-radius:12px; padding:12px 14px; margin-bottom:16px; }
+  .info p { margin:0 0 6px; }
+  .info a { color:var(--boton); font-weight:600; }
   .pie { margin-top:26px; font-size:13px; color:var(--suave); text-align:center; }
 </style>
 </head>
@@ -47,6 +50,7 @@
 <main>
   <h1 id="titulo">Retiros</h1>
   <p class="sub" id="subtitulo"></p>
+  <div id="info"></div>
   <div id="avisos"></div>
   <label class="nombre" for="nombre">Tu nombre</label>
   <input id="nombre" type="text" maxlength="40" placeholder="Nombre" autocomplete="name">
@@ -68,6 +72,10 @@ function aplicarCfg(c) {
   if (!c) return;
   cfg = Object.assign(cfg, c); OPCIONES = cfg.opciones || [];
   document.title = cfg.titulo; $("#titulo").textContent = cfg.titulo; $("#subtitulo").textContent = cfg.subtitulo;
+  const avisos = (cfg.avisos || []).map(t => `<p>${esc(t)}</p>`).join("");
+  const mapa = cfg.mapa && /^https:\/\//.test(cfg.mapa.url || "")
+    ? `<p><a href="${esc(cfg.mapa.url)}" target="_blank" rel="noopener">${esc(cfg.mapa.texto || "Ver en el mapa")}</a></p>` : "";
+  $("#info").innerHTML = avisos || mapa ? `<div class="info">${avisos}${mapa}</div>` : "";
 }
 const DIAS_SEM = ["domingo","lunes","martes","miércoles","jueves","viernes","sábado"];
 const MESES = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
