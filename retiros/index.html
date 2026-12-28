@@ -42,7 +42,8 @@
   button:disabled { opacity:.5; }
   .info { background:#fff; border:1px solid var(--linea); border-radius:12px; padding:12px 14px; margin-bottom:16px; }
   .info p { margin:0 0 6px; }
-  .info a { color:var(--boton); font-weight:600; }
+  .info a, a.mapa { color:var(--boton); font-weight:600; }
+  a.mapa { display:block; margin-top:4px; font-size:14px; }
   .pie { margin-top:26px; font-size:13px; color:var(--suave); text-align:center; }
 </style>
 </head>
@@ -68,6 +69,10 @@ const SEMANAS = 4;
 let cfg = { titulo: "Retiros", subtitulo: "", pregunta: "¿Qué hacés después?", opciones: [], conDetalle: -1,
             detalle: "¿Qué? (opcional)", quien: "", pide: "" };
 let OPCIONES = [];
+function mapaOpcion(o) {
+  const m = (cfg.mapasOpcion || {})[o];
+  return m && /^https:\/\//.test(m.url || "") ? `<a class="mapa" href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.texto || "Ver en el mapa")}</a>` : "";
+}
 function aplicarCfg(c) {
   if (!c) return;
   cfg = Object.assign(cfg, c); OPCIONES = cfg.opciones || [];
@@ -163,7 +168,7 @@ function dibujar() {
     }
     if (info.nombre) {
       const que = info.actividad ? info.opcion + ": " + info.actividad : (info.opcion || "");
-      html += `${viaja}</div><div class="quien">Busca: <b>${esc(info.nombre)}</b>${que ? " · " + esc(que) : ""}</div>`;
+      html += `${viaja}</div><div class="quien">Busca: <b>${esc(info.nombre)}</b>${que ? " · " + esc(que) : ""}</div>${mapaOpcion(info.opcion)}`;
       if (yo && info.nombre.toLowerCase() === yo) html += `<button class="chico" data-liberar="${f}">Ya no puedo</button>`;
     } else if (abierto === f) {
       html += `${viaja}</div>${formulario(f)}`;
@@ -181,7 +186,7 @@ function formulario(f) {
     ? `<input id="actividad" type="text" maxlength="80" placeholder="${esc(cfg.detalle)}">` : "";
   return `<div class="form"><div style="margin-bottom:8px;font-weight:600">${esc(cfg.pregunta)}</div>
     ${OPCIONES.map(o => `<button class="opcion ${elegida === o ? "elegida" : ""}" data-opcion="${esc(o)}">${esc(o)}</button>`).join("")}
-    ${act}
+    ${act}${elegida ? mapaOpcion(elegida) : ""}
     <div class="acciones"><button class="cancelar" data-cancelar="1">Cancelar</button>
     <button class="confirmar" data-confirmar="${f}" ${elegida && !ocupado ? "" : "disabled"}>Confirmar</button></div></div>`;
 }
